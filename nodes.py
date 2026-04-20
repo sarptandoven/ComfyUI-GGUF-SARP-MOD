@@ -3,6 +3,9 @@ import torch
 import gguf
 import copy
 import logging
+import os
+import importlib
+from pathlib import Path
 
 import totoro.sd
 import totoro.utils
@@ -21,6 +24,10 @@ if "unet_gguf" not in folder_paths.folder_names_and_paths:
 if "clip_gguf" not in folder_paths.folder_names_and_paths:
     orig = folder_paths.folder_names_and_paths.get("text_encoders", folder_paths.folder_names_and_paths.get("clip", [[], set()]))
     folder_paths.folder_names_and_paths["clip_gguf"] = (orig[0], {".gguf"})
+
+if "llm_gguf" not in folder_paths.folder_names_and_paths:
+    orig = folder_paths.folder_names_and_paths.get("llm", [folder_paths.models_dir + "/LLM", {".gguf"}])
+    folder_paths.folder_names_and_paths["llm_gguf"] = (orig[0], {".gguf"})
 
 def gguf_sd_loader_get_orig_shape(reader, tensor_name):
     field_key = f"totoro.gguf.orig_shape.{tensor_name}"
@@ -389,10 +396,112 @@ class TripleCLIPLoaderGGUF(CLIPLoaderGGUF):
         clip_type = clip_name_dict.get(type, totoro.sd.CLIPType.STABLE_DIFFUSION)
         return (self.load_patcher(clip_paths, clip_type, self.load_data(clip_paths)),)
 
+
+class GGUFLLMCUDALoader:
+    @staticmethod
+    def _resolve_llama_class():
+        try:
+            llama_cpp = importlib.import_module("llama_cpp")
+        except ModuleNotFoundError as exc:
+            raise ImportError(
+                "llama_cpp is not installed. install llama-cpp-python with cuda support to use this node."
+            ) from exc
+        return llama_cpp.Llama
+
+    @classmethod
+    def INPUT_TYPES(s):
+        llm_names = [x for x in folder_paths.get_filename_list("llm_gguf")]
+        return {
+            "required": {
+                "model_name": (llm_names,),
+                "n_ctx": ("INT", {"default": 4096, "min": 128, "max": 131072}),
+                "n_gpu_layers": ("INT", {"default": 35, "min": 0, "max": 512}),
+                "n_threads": ("INT", {"default": 0, "min": 0, "max": 256}),
+                "seed": ("INT", {"default": 0, "min": 0, "max": 0xFFFFFFFF}),
+                "verbose": ("BOOLEAN", {"default": False}),
+            }
+        }
+
+    RETURN_TYPES = ("LLM_GGUF_CUDA",)
+    FUNCTION = "load_model"
+    CATEGORY = "bootleg/llm"
+    TITLE = "load gguf llm cuda"
+
+    def load_model(self, model_name, n_ctx=4096, n_gpu_layers=35, n_threads=0, seed=0, verbose=False):
+        Llama = self._resolve_llama_class()
+
+        model_path = folder_paths.get_full_path("llm_gguf", model_name)
+        if model_path is None or not Path(model_path).exists():
+            raise FileNotFoundError(f"could not resolve gguf model path for {model_name!r}")
+
+        if n_threads <= 0:
+            n_threads = max(1, (os.cpu_count() or 1) // 2)
+
+        llm = Llama(
+            model_path=model_path,
+            n_ctx=n_ctx,
+            n_gpu_layers=n_gpu_layers,
+            n_threads=n_threads,
+            seed=seed,
+            verbose=verbose,
+        )
+
+        model_info = {
+            "llm": llm,
+            "model_path": model_path,
+            "model_name": model_name,
+            "n_ctx": n_ctx,
+            "n_gpu_layers": n_gpu_layers,
+            "n_threads": n_threads,
+            "seed": seed,
+        }
+        return (model_info,)
+
+
+class GGUFLLMCUDAInfer:
+    @classmethod
+    def INPUT_TYPES(s):
+        return {
+            "required": {
+                "model": ("LLM_GGUF_CUDA",),
+                "prompt": ("STRING", {"multiline": True, "default": ""}),
+                "max_tokens": ("INT", {"default": 256, "min": 1, "max": 8192}),
+                "temperature": ("FLOAT", {"default": 0.7, "min": 0.0, "max": 2.0, "step": 0.01}),
+                "top_p": ("FLOAT", {"default": 0.95, "min": 0.01, "max": 1.0, "step": 0.01}),
+            },
+            "optional": {
+                "stop": ("STRING", {"multiline": False, "default": ""}),
+            },
+        }
+
+    RETURN_TYPES = ("STRING", "STRING")
+    RETURN_NAMES = ("text", "usage")
+    FUNCTION = "generate"
+    CATEGORY = "bootleg/llm"
+    TITLE = "infer gguf llm cuda"
+
+    def generate(self, model, prompt, max_tokens=256, temperature=0.7, top_p=0.95, stop=""):
+        llm = model["llm"]
+        stop_tokens = [stop] if isinstance(stop, str) and len(stop) > 0 else None
+        result = llm(
+            prompt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            top_p=top_p,
+            stop=stop_tokens,
+        )
+
+        text = result["choices"][0]["text"]
+        usage_data = result.get("usage", {})
+        usage = f"prompt_tokens={usage_data.get('prompt_tokens', 0)}, completion_tokens={usage_data.get('completion_tokens', 0)}, total_tokens={usage_data.get('total_tokens', 0)}"
+        return (text, usage)
+
 NODE_CLASS_MAPPINGS = {
     "UnetLoaderGGUF": UnetLoaderGGUF,
     "CLIPLoaderGGUF": CLIPLoaderGGUF,
     "DualCLIPLoaderGGUF": DualCLIPLoaderGGUF,
     "TripleCLIPLoaderGGUF": TripleCLIPLoaderGGUF,
     "UnetLoaderGGUFAdvanced": UnetLoaderGGUFAdvanced,
+    "GGUFLLMCUDALoader": GGUFLLMCUDALoader,
+    "GGUFLLMCUDAInfer": GGUFLLMCUDAInfer,
 }
