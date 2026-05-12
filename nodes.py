@@ -236,7 +236,7 @@ class UnetLoaderGGUF:
 
     RETURN_TYPES = ("MODEL",)
     FUNCTION = "load_unet"
-    CATEGORY = "bootleg"
+    CATEGORY = "loaders/gguf"
     TITLE = "Unet Loader (GGUF)"
 
     def load_unet(self, unet_name, dequant_dtype=None, patch_dtype=None, patch_on_device=None):
@@ -306,7 +306,7 @@ class CLIPLoaderGGUF:
 
     RETURN_TYPES = ("CLIP",)
     FUNCTION = "load_clip"
-    CATEGORY = "bootleg"
+    CATEGORY = "loaders/gguf"
     TITLE = "CLIPLoader (GGUF)"
 
     @classmethod
@@ -424,8 +424,8 @@ class GGUFLLMCUDALoader:
 
     RETURN_TYPES = ("LLM_GGUF_CUDA",)
     FUNCTION = "load_model"
-    CATEGORY = "bootleg/llm"
-    TITLE = "load gguf llm cuda"
+    CATEGORY = "loaders/gguf/llm"
+    TITLE = "Load GGUF LLM (CUDA)"
 
     def load_model(self, model_name, n_ctx=4096, n_gpu_layers=35, n_threads=0, seed=0, verbose=False):
         Llama = self._resolve_llama_class()
@@ -477,8 +477,8 @@ class GGUFLLMCUDAInfer:
     RETURN_TYPES = ("STRING", "STRING")
     RETURN_NAMES = ("text", "usage")
     FUNCTION = "generate"
-    CATEGORY = "bootleg/llm"
-    TITLE = "infer gguf llm cuda"
+    CATEGORY = "loaders/gguf/llm"
+    TITLE = "Infer GGUF LLM (CUDA)"
 
     def generate(self, model, prompt, max_tokens=256, temperature=0.7, top_p=0.95, stop=""):
         llm = model["llm"]
